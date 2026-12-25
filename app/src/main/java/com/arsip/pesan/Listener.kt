@@ -38,10 +38,13 @@ class Listener : NotificationListenerService() {
         val list = x.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (list != null) list.filterIsInstance<Bundle>().forEach {
             val body = it.getCharSequence("text")?.toString() ?: return@forEach
-            db.save(chat, it.getCharSequence("sender")?.toString()
+            val gone = db.save(chat, it.getCharSequence("sender")?.toString()
                 // Tanpa pengirim berarti balasan milik pengguna sendiri.
                 ?: if (it.containsKey("sender_person")) chat else "Anda", body, it.getLong("time"))
-        } else x.getCharSequence(Notification.EXTRA_TEXT)?.let { db.save(chat, chat, it.toString(), n.`when`) }
+            if (gone) Notify.chat(this, chat)
+        } else x.getCharSequence(Notification.EXTRA_TEXT)?.let {
+            if (db.save(chat, chat, it.toString(), n.`when`)) Notify.chat(this, chat)
+        }
         db.close()
         saveAvatar(chat, n.getLargeIcon() ?: n.smallIcon)
     }

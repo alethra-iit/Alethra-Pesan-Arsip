@@ -11,12 +11,17 @@ class Db(c: Context) : SQLiteOpenHelper(c, "chat.db", null, 1) {
         "CREATE TABLE msg(chat TEXT, sender TEXT, body TEXT, time INTEGER, deleted INTEGER DEFAULT 0, UNIQUE(chat,sender,time))")
     override fun onUpgrade(d: SQLiteDatabase, a: Int, b: Int) {}
 
-    fun save(chat: String, sender: String, body: String, time: Long) {
+    /** Mengembalikan true jika sebuah pesan baru saja ditandai dihapus. */
+    fun save(chat: String, sender: String, body: String, time: Long): Boolean {
         val removed = listOf("Pesan ini telah dihapus", "Pesan ini dihapus", "This message was deleted")
             .any { body.contains(it, true) }
-        val key = arrayOf<Any>(chat, sender, time)
-        if (removed) writableDatabase.execSQL("UPDATE msg SET deleted=1 WHERE chat=? AND sender=? AND time=? AND deleted=0", key)
-        else writableDatabase.execSQL("INSERT OR IGNORE INTO msg(chat,sender,time,body) VALUES(?,?,?,?)", arrayOf<Any>(chat, sender, time, body))
+        if (removed) return writableDatabase.compileStatement(
+            "UPDATE msg SET deleted=1 WHERE chat=? AND sender=? AND time=? AND deleted=0").use {
+            it.bindString(1, chat); it.bindString(2, sender); it.bindLong(3, time)
+            it.executeUpdateDelete() > 0
+        }
+        writableDatabase.execSQL("INSERT OR IGNORE INTO msg(chat,sender,time,body) VALUES(?,?,?,?)", arrayOf<Any>(chat, sender, time, body))
+        return false
     }
 
     fun hide(chat: String) = writableDatabase.execSQL("UPDATE msg SET deleted=2, body='' WHERE chat=?", arrayOf<Any>(chat))
@@ -54,6 +59,23 @@ object Files {
             copy(c, File(root, ".Statuses"), "status", 0)
             root.listFiles()?.filter { !it.name.startsWith(".") }?.forEach { copy(c, it, "media", start) }
         }
+        checkGone(c)
+    }
+
+    // Memberi tahu sekali untuk tiap file yang hilang dari WhatsApp.
+    private fun checkGone(c: Context) {
+        val seen = c.getSharedPreferences("hilang", 0)
+        // Pemeriksaan pertama hanya mencatat, agar file lama tidak membanjiri pemberitahuan.
+        val first = !seen.contains("siap")
+        val edit = seen.edit().putBoolean("siap", true)
+        for (type in listOf("media", "status")) dir(c, type).listFiles().orEmpty().forEach { f ->
+            if (seen.contains(f.name) || !isGone(c, f)) return@forEach
+            edit.putBoolean(f.name, true)
+            // Status yang sudah sekitar sehari dianggap kedaluwarsa, bukan dihapus.
+            val expired = type == "status" && System.currentTimeMillis() - f.lastModified() > 23 * 3_600_000L
+            if (!first && !expired) Notify.file(c, type, f.name)
+        }
+        edit.apply()
     }
 
     private fun copy(c: Context, from: File, type: String, since: Long) {

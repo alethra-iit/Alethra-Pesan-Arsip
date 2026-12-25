@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.ThumbnailUtils
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -29,6 +30,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.Window
 import android.content.res.ColorStateList
 import android.app.Dialog
+import android.app.NotificationManager
 import android.app.DatePickerDialog
 import androidx.core.content.FileProvider
 import java.io.File
@@ -177,7 +179,30 @@ class MainActivity : Activity() {
         list = ListView(this).apply { divider = null; selector = android.graphics.drawable.ColorDrawable(0) }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        if (b == null) Updater(this).check(false)
+        if (b == null) {
+            Updater(this).check(false)
+            openFrom(intent)
+            // Android 13 ke atas meminta izin untuk menampilkan pemberitahuan.
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        }
+    }
+
+    private fun openFrom(i: Intent) {
+        i.getStringExtra("chat")?.let { inSettings = false; openChat(it) }
+        val target = i.getIntExtra("tab", -1)
+        if (target >= 0) {
+            closeSearch()
+            switch.isChecked = false
+            inSettings = false
+            chat = null
+            tab = target
+            render()
+        }
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        openFrom(i)
     }
 
     private fun margins() = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) }
@@ -715,6 +740,10 @@ class MainActivity : Activity() {
         }
         entry("Izin file", mark(Environment.isExternalStorageManager())) {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        entry("Pemberitahuan", mark(getSystemService(NotificationManager::class.java).areNotificationsEnabled())) {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
         section("Ukuran huruf")
         choice("huruf", 1, listOf("Kecil", "Sedang", "Besar", "Sangat besar"))
