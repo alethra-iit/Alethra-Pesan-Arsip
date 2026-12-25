@@ -48,6 +48,10 @@ private val themes = listOf(
     Theme("Amber", hex("#FCF2DD"), hex("#F3DCA2"), hex("#A85D00")),
     Theme("Indigo", hex("#E6E9FB"), hex("#C1C9F4"), hex("#283593")))
 
+// Warna hijau untuk halaman utama dan setelan.
+private val green = hex("#00873C")
+private val home = Theme("Utama", null, hex("#FFFFFF"), green)
+
 class MainActivity : Activity() {
     private var scale = 1f
     private var dark = false
@@ -60,6 +64,7 @@ class MainActivity : Activity() {
     private var tab = 0
     private var chat: String? = null
     private var searching = false
+    private var inSettings = false
     private var onlyDeleted = false
     private var matches = listOf<Int>()
     private var current = -1
@@ -74,6 +79,9 @@ class MainActivity : Activity() {
     private lateinit var list: ListView
     private lateinit var search: EditText
     private lateinit var switch: Switch
+    private lateinit var filter: LinearLayout
+    private lateinit var filterTitle: TextView
+    private lateinit var filterSub: TextView
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -82,10 +90,7 @@ class MainActivity : Activity() {
     }
     private fun round(color: Int, r: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
-    private fun theme(name: String? = chat): Theme {
-        val global = ui.getInt("tema", 0)
-        return themes[if (name == null) global else ui.getInt("tema:$name", global)]
-    }
+    private fun theme(name: String? = chat) = if (name == null) home else themes[ui.getInt("tema:$name", 0)]
 
     private fun icon(res: Int, label: String, size: Int = 46, action: () -> Unit) = ImageView(this).apply {
         setImageResource(res); setColorFilter(ink); contentDescription = label
@@ -109,6 +114,7 @@ class MainActivity : Activity() {
         muted = Color.parseColor(if (dark) "#98A4A2" else "#8A8A8A")
         chat = b?.getString("chat")
         tab = b?.getInt("tab") ?: 0
+        inSettings = b?.getBoolean("setelan") ?: false
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(10), dp(8), dp(10)) }
@@ -139,7 +145,7 @@ class MainActivity : Activity() {
             addView(searchTools)
         }
 
-        tabs = LinearLayout(this).apply { setPadding(dp(8), 0, dp(8), dp(4)) }
+        tabs = LinearLayout(this).apply { setPadding(dp(8), dp(10), dp(8), dp(4)) }
         root.addView(tabs, -1, -2)
         banner = text("Izin belum lengkap. Ketuk untuk mengatur.", 14f, Color.parseColor("#3D2E00")).apply {
             background = round(Color.parseColor("#FFE59A"), 18); setPadding(dp(20), dp(12), dp(20), dp(12))
@@ -147,11 +153,13 @@ class MainActivity : Activity() {
         }
         root.addView(banner, margins())
 
-        val filter = LinearLayout(this).apply {
+        filter = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; background = round(card, 22); setPadding(dp(22), dp(16), dp(16), dp(16))
             val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(text("Pesan yang Dihapus", 17f, ink, true))
-            col.addView(text("Hanya tampilkan pesan yang dihapus.", 12f, muted))
+            filterTitle = text("", 17f, ink, true)
+            col.addView(filterTitle)
+            filterSub = text("", 12f, muted)
+            col.addView(filterSub)
             addView(col, LinearLayout.LayoutParams(0, -2, 1f))
             switch = Switch(context).apply {
                 contentDescription = "Hanya tampilkan yang dihapus"
@@ -178,6 +186,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out)
         out.putString("chat", chat)
         out.putInt("tab", tab)
+        out.putBoolean("setelan", inSettings)
     }
 
     override fun onResume() {
@@ -189,6 +198,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            inSettings -> closeSettings()
             searching -> closeSearch()
             chat != null -> closeChat()
             else -> super.onBackPressed()
@@ -197,12 +207,13 @@ class MainActivity : Activity() {
 
     private fun openChat(name: String) {
         closeSearch()
+        switch.isChecked = false
         chat = name
         render()
         list.post { list.setSelection(list.count - 1) }
     }
 
-    private fun closeChat() { chat = null; render() }
+    private fun closeChat() { switch.isChecked = false; chat = null; render() }
 
     private fun openSearch() {
         searching = true
@@ -246,7 +257,21 @@ class MainActivity : Activity() {
         ?.contains("$packageName/") == true
 
     private fun header() {
+        buildHeader()
+        head.setBackgroundColor(if (chat == null) green else 0)
+        if (chat == null) for (i in 0 until head.childCount) when (val v = head.getChildAt(i)) {
+            is ImageView -> v.setColorFilter(Color.WHITE)
+            is TextView -> v.setTextColor(Color.WHITE)
+        }
+    }
+
+    private fun buildHeader() {
         head.removeAllViews()
+        if (inSettings) {
+            head.addView(icon(R.drawable.ic_back, "Kembali") { closeSettings() })
+            head.addView(text("Setelan", 22f, ink, true).apply { setPadding(dp(10), 0, 0, 0) })
+            return
+        }
         val name = chat
         if (searching) {
             head.addView(icon(R.drawable.ic_back, "Kembali") { closeSearch() })
@@ -262,7 +287,7 @@ class MainActivity : Activity() {
         head.addView(text(name ?: "Alethra: WA Saver", if (name == null) 19f else 22f, ink, true).apply {
             setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(10), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(icon(R.drawable.ic_palette, "Tema") { themeSheet() })
+        if (name != null) head.addView(icon(R.drawable.ic_palette, "Tema obrolan") { themeSheet() })
         head.addView(icon(R.drawable.ic_search, "Cari") { openSearch() })
         lateinit var more: View
         more = icon(R.drawable.ic_more, "Menu lainnya") { menu(more) }
@@ -273,10 +298,11 @@ class MainActivity : Activity() {
         val t = theme()
         val page = if (dark) bg else t.page ?: bg
         root.setBackgroundColor(page)
-        window.statusBarColor = page
+        window.statusBarColor = if (chat == null) green else page
         window.navigationBarColor = page
         window.decorView.systemUiVisibility = if (dark) 0
-            else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR or
+                (if (chat == null) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
         switch.thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(t.accent, muted))
         switch.trackTintList = switch.thumbTintList
@@ -291,12 +317,22 @@ class MainActivity : Activity() {
             val pill = text(name, 15f, if (i == tab) Color.WHITE else ink, true).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10))
                 background = round(if (i == tab) t.accent else card, 24)
-                setOnClickListener { tab = i; render() }
+                setOnClickListener { switch.isChecked = false; tab = i; render() }
             }
             tabs.addView(pill, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
-        list.isStackFromBottom = chat != null
-        if (chat != null || tab == 0) chats() else files(if (tab == 1) "media" else "status")
+        // Filter ada di dalam obrolan, tab Media, dan tab Status.
+        filter.visibility = if (chat != null || tab != 0) View.VISIBLE else View.GONE
+        val what = if (chat != null) "Pesan" else if (tab == 1) "Media" else "Status"
+        filterTitle.text = "$what yang Dihapus"
+        filterSub.text = "Hanya tampilkan ${what.lowercase()} yang dihapus."
+        list.isStackFromBottom = chat != null && !inSettings
+        if (inSettings) {
+            banner.visibility = View.GONE
+            tabs.visibility = View.GONE
+            filter.visibility = View.GONE
+            settingsPage()
+        } else if (chat != null || tab == 0) chats() else files(if (tab == 1) "media" else "status")
     }
 
     private fun show(count: Int, row: (Int) -> View) {
@@ -442,7 +478,7 @@ class MainActivity : Activity() {
         add("Panduan") { guide() }
         val name = chat
         if (name != null) add("Bersihkan riwayat chat") {
-            confirm("semua pesan $name") { Db(this).use { it.hide(name) }; chat = null }
+            confirm("semua pesan $name") { Db(this).use { it.hide(name) }; closeChat() }
         } else add("Setelan") { settings() }
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
@@ -451,7 +487,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Panduan").setMessage(
             "• Beri izin notifikasi dan izin file lewat Setelan.\n" +
             "• Pesan baru tercatat dari notifikasi WhatsApp.\n" +
-            "• Aktifkan \"Pesan yang Dihapus\" untuk melihat yang ditarik pengirim.\n" +
+            "• Di dalam chat atau tab Media dan Status, aktifkan filter \"Dihapus\".\n" +
             "• Ketuk ikon cari, lalu kalender untuk melompat ke tanggal tertentu.\n" +
             "• Tekan lama pesan atau file untuk menghapusnya dari arsip.")
             .setPositiveButton("Mengerti", null).show()
@@ -490,10 +526,9 @@ class MainActivity : Activity() {
     }
 
     private fun themeSheet() {
-        val name = chat
+        val name = chat ?: return
         val selected = themes.indexOf(theme())
-        sheet(if (name != null) "Tema Obrolan" else "Tema Aplikasi",
-            if (name != null) "Pilih tema untuk obrolan ini" else "Dipakai semua obrolan yang belum punya tema sendiri") { box, dialog ->
+        sheet("Tema Obrolan", "Pilih tema untuk obrolan ini") { box, dialog ->
             themes.chunked(4).forEachIndexed { r, group ->
                 val line = LinearLayout(this)
                 group.forEachIndexed { c, t ->
@@ -513,7 +548,7 @@ class MainActivity : Activity() {
                         addView(tile, dp(68), dp(68))
                         addView(text(if (i == selected) "✓ ${t.name}" else t.name, 12f, ink, i == selected))
                         setOnClickListener {
-                            ui.edit().putInt(if (name == null) "tema" else "tema:$name", i).apply()
+                            ui.edit().putInt("tema:$name", i).apply()
                             dialog.dismiss()
                             render()
                         }
@@ -614,38 +649,59 @@ class MainActivity : Activity() {
     private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
 
     private fun settings() {
-        fun mark(on: Boolean) = if (on) "aktif" else "belum aktif"
-        val items = listOf("Izin notifikasi (${mark(hasNotif())})",
-            "Izin file (${mark(Environment.isExternalStorageManager())})", "Tampilan", "Tentang")
-        sheet("Setelan", null) { box, dialog ->
-            options(box, dialog, items) { i ->
-                when (i) {
-                    0 -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    1 -> startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                    2 -> appearance()
-                    else -> AlertDialog.Builder(this).setTitle("Tentang")
-                        .setMessage("Alethra: WA Saver versi ${BuildConfig.VERSION_NAME}")
-                        .setPositiveButton("Periksa pembaruan") { _, _ -> Updater(this).check(true) }
-                        .setNegativeButton("Tutup", null).show()
-                }
-            }
-        }
+        closeSearch()
+        switch.isChecked = false
+        inSettings = true
+        render()
+        list.post { list.setSelection(0) }
     }
 
-    private fun appearance() {
-        val names = listOf("Ukuran huruf", "Mode terang/gelap")
-        val keys = listOf("huruf", "mode")
-        val choices = listOf(listOf("Kecil", "Sedang", "Besar", "Sangat besar"), listOf("Ikuti HP", "Terang", "Gelap"))
-        sheet("Tampilan", null) { box, dialog ->
-            options(box, dialog, names) { i ->
-                sheet(names[i], null) { inner, d ->
-                    options(inner, d, choices[i], ui.getInt(keys[i], if (i == 0) 1 else 0)) { v ->
-                        ui.edit().putInt(keys[i], v).apply()
-                        recreate()
-                    }
-                }
+    private fun closeSettings() {
+        inSettings = false
+        render()
+        if (chat != null) list.post { list.setSelection(list.count - 1) }
+    }
+
+    private fun settingsPage() {
+        val views = mutableListOf<View>()
+        fun section(label: String) = views.add(text(label, 13f, muted, true).apply {
+            setPadding(dp(24), dp(16), dp(24), dp(6))
+        })
+        fun entry(label: String, value: String?, action: (() -> Unit)?) {
+            val inner = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; background = round(card, 18)
+                setPadding(dp(20), dp(15), dp(20), dp(15))
+            }
+            inner.addView(text(label, 16f, ink), LinearLayout.LayoutParams(0, -2, 1f))
+            if (value != null) inner.addView(text(value, 14f, muted))
+            views.add(FrameLayout(this).apply {
+                setPadding(dp(8), dp(3), dp(8), dp(3)); addView(inner)
+                if (action != null) setOnClickListener { action() }
+            })
+        }
+        fun choice(key: String, default: Int, labels: List<String>) = labels.forEachIndexed { i, label ->
+            entry(label, if (ui.getInt(key, default) == i) "✓" else null) {
+                ui.edit().putInt(key, i).apply()
+                recreate()
             }
         }
+        fun mark(on: Boolean) = if (on) "Aktif" else "Belum aktif"
+
+        section("Izin")
+        entry("Izin notifikasi", mark(hasNotif())) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        entry("Izin file", mark(Environment.isExternalStorageManager())) {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        section("Ukuran huruf")
+        choice("huruf", 1, listOf("Kecil", "Sedang", "Besar", "Sangat besar"))
+        section("Mode terang/gelap")
+        choice("mode", 0, listOf("Ikuti HP", "Terang", "Gelap"))
+        section("Tentang")
+        entry("Versi", BuildConfig.VERSION_NAME, null)
+        entry("Periksa pembaruan", null) { Updater(this).check(true) }
+        show(views.size) { views[it] }
     }
 
     private fun open(f: File) {
