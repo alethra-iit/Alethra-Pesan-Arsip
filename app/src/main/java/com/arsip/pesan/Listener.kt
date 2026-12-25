@@ -46,6 +46,7 @@ class Listener : NotificationListenerService() {
             if (db.save(chat, chat, it.toString(), n.`when`)) Notify.chat(this, chat)
         }
         db.close()
+        Events.changed()
         saveAvatar(chat, n.getLargeIcon() ?: n.smallIcon)
     }
 

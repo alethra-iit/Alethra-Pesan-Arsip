@@ -60,6 +60,24 @@ object Files {
             root.listFiles()?.filter { !it.name.startsWith(".") }?.forEach { copy(c, it, "media", start) }
         }
         checkGone(c)
+        prune(c)
+    }
+
+    fun list(c: Context, type: String) = dir(c, type).listFiles().orEmpty().toList()
+
+    // Media yang sudah hilang dari WhatsApp tidak ikut dibersihkan, karena salinan ini satu-satunya.
+    // Status memang kedaluwarsa sendiri, jadi dibersihkan menurut umur saja.
+    fun old(c: Context, days: Int): List<File> {
+        if (days <= 0) return emptyList()
+        val limit = System.currentTimeMillis() - days * 86_400_000L
+        return list(c, "media").filter { it.lastModified() < limit && !isGone(c, it) } +
+            list(c, "status").filter { it.lastModified() < limit }
+    }
+
+    private fun prune(c: Context) {
+        val old = old(c, c.getSharedPreferences("cfg", 0).getInt("umur", 0))
+        old.forEach { remove(c, it) }
+        if (old.isNotEmpty()) Events.changed()
     }
 
     // Memberi tahu sekali untuk tiap file yang hilang dari WhatsApp.
@@ -71,6 +89,7 @@ object Files {
         for (type in listOf("media", "status")) dir(c, type).listFiles().orEmpty().forEach { f ->
             if (seen.contains(f.name) || !isGone(c, f)) return@forEach
             edit.putBoolean(f.name, true)
+            Events.changed()
             // Status yang sudah sekitar sehari dianggap kedaluwarsa, bukan dihapus.
             val expired = type == "status" && System.currentTimeMillis() - f.lastModified() > 23 * 3_600_000L
             if (!first && !expired) Notify.file(c, type, f.name)
@@ -87,6 +106,7 @@ object Files {
                     f.copyTo(out, true)
                     out.setLastModified(f.lastModified())
                     map(c).edit().putString(out.name, f.path).apply()
+                    Events.changed()
                 }
             }
     }

@@ -71,6 +71,13 @@ class MainActivity : Activity() {
     private var matches = listOf<Int>()
     private var current = -1
     private var rows = listOf<Msg>()
+    private var kindFilter = 0 // 0 Semua, 1 Foto, 2 Video, 3 Dokumen, 4 Audio
+    private val picked = linkedSetOf<String>() // Nama file yang sedang dipilih.
+    private var shown = listOf<File>()
+    private val kinds = listOf("Semua", "Foto", "Video", "Dokumen", "Audio")
+    private val ages = intArrayOf(0, 30, 90, 180)
+    private lateinit var chips: HorizontalScrollView
+    private lateinit var bulk: LinearLayout
     private lateinit var root: LinearLayout
     private lateinit var head: LinearLayout
     private lateinit var searchBar: LinearLayout
@@ -137,6 +144,9 @@ class MainActivity : Activity() {
         tab = b?.getInt("tab") ?: 0
         inSettings = b?.getBoolean("setelan") ?: false
 
+        kindFilter = b?.getInt("jenis") ?: 0
+        b?.getStringArrayList("pilih")?.let { picked.addAll(it) }
+
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(10), dp(8), dp(10)) }
         root.addView(head, -1, -2)
@@ -191,12 +201,17 @@ class MainActivity : Activity() {
         }
         root.addView(filter, margins())
 
+        chips = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true }
+        root.addView(chips, -1, -2)
+
         empty = text("Belum ada data.\nPesan dan file baru akan muncul di sini.", 15f, muted).apply {
             gravity = Gravity.CENTER; setPadding(dp(32), dp(64), dp(32), 0)
         }
         root.addView(empty, -1, -2)
         list = ListView(this).apply { divider = null; selector = android.graphics.drawable.ColorDrawable(0) }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        bulk = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)); visibility = View.GONE }
+        root.addView(bulk, -1, -2)
         setContentView(root)
         if (b == null) {
             Updater(this).check(false)
@@ -207,7 +222,7 @@ class MainActivity : Activity() {
     }
 
     private fun openFrom(i: Intent) {
-        i.getStringExtra("chat")?.let { inSettings = false; openChat(it) }
+        i.getStringExtra("chat")?.let { picked.clear(); inSettings = false; openChat(it) }
         val target = i.getIntExtra("tab", -1)
         if (target >= 0) {
             closeSearch()
@@ -215,6 +230,8 @@ class MainActivity : Activity() {
             inSettings = false
             chat = null
             tab = target
+            kindFilter = 0
+            picked.clear()
             render()
         }
     }
@@ -231,10 +248,31 @@ class MainActivity : Activity() {
         out.putString("chat", chat)
         out.putInt("tab", tab)
         out.putBoolean("setelan", inSettings)
+        out.putInt("jenis", kindFilter)
+        out.putStringArrayList("pilih", ArrayList(picked))
+    }
+
+    // Perubahan beruntun digabung agar layar tidak digambar berkali-kali.
+    private val refresh = Runnable {
+        if (inSettings) return@Runnable
+        val atBottom = chat != null && list.lastVisiblePosition >= list.count - 1
+        render()
+        // Tetap di pesan terbaru hanya jika pengguna memang sedang di bawah.
+        if (atBottom && !searching) list.setSelection(list.count - 1)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Events.listener = null
+        window.decorView.removeCallbacks(refresh)
     }
 
     override fun onResume() {
         super.onResume()
+        Events.listener = {
+            window.decorView.removeCallbacks(refresh)
+            window.decorView.postDelayed(refresh, 400)
+        }
         render()
         thread { runCatching { Files.backup(this) }; runOnUiThread { render() } }
     }
@@ -242,6 +280,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            picked.isNotEmpty() -> { picked.clear(); render() }
             inSettings -> closeSettings()
             searching -> closeSearch()
             chat != null -> closeChat()
@@ -312,6 +351,16 @@ class MainActivity : Activity() {
 
     private fun buildHeader() {
         head.removeAllViews()
+        if (picked.isNotEmpty()) {
+            head.addView(icon(R.drawable.ic_back, "Batal memilih") { picked.clear(); render() })
+            head.addView(text("${picked.size} dipilih", 20f, ink, true).apply { setPadding(dp(10), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(text("Pilih semua", 15f, ink, true).apply {
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setOnClickListener { picked.addAll(shown.map { it.name }); render() }
+            })
+            return
+        }
         if (inSettings) {
             head.addView(icon(R.drawable.ic_back, "Kembali") { closeSettings() })
             head.addView(text("Setelan", 22f, ink, true).apply { setPadding(dp(10), 0, 0, 0) })
@@ -351,8 +400,14 @@ class MainActivity : Activity() {
             intArrayOf(t.accent, muted))
         switch.trackTintList = switch.thumbTintList
 
+        val fileTab = !inSettings && chat == null && tab != 0
+        if (!fileTab) picked.clear()
+        // File yang sudah terhapus atau tersaring tidak boleh ikut terpilih.
+        shown = if (fileTab) visibleFiles(if (tab == 1) "media" else "status") else emptyList()
+        picked.retainAll(shown.map { it.name }.toSet())
+
         // Kolom pencarian tidak dipasang ulang saat mengetik agar keyboard tetap terbuka.
-        if (!searching || searchBar.parent !== head) header()
+        if (picked.isNotEmpty() || !searching || searchBar.parent !== head) header()
 
         banner.visibility = if (hasNotif() && Environment.isExternalStorageManager()) View.GONE else View.VISIBLE
         tabs.visibility = if (chat == null) View.VISIBLE else View.GONE
@@ -370,13 +425,60 @@ class MainActivity : Activity() {
         val what = if (chat != null) "Pesan" else if (tab == 1) "Media" else "Status"
         filterTitle.text = "$what yang Dihapus"
         filterSub.text = "Hanya tampilkan ${what.lowercase()} yang dihapus."
+        chips.visibility = if (chat == null && tab == 1) View.VISIBLE else View.GONE
+        buildChips(t)
+        buildBulk(t)
+        if (picked.isNotEmpty()) { tabs.visibility = View.GONE; filter.visibility = View.GONE; chips.visibility = View.GONE }
+        empty.text = if (fileTab && (kindFilter != 0 && tab == 1 || onlyDeleted || search.text.isNotBlank()))
+            "Tidak ada file yang cocok." else "Belum ada data.\nPesan dan file baru akan muncul di sini."
         list.isStackFromBottom = chat != null && !inSettings
         if (inSettings) {
             banner.visibility = View.GONE
             tabs.visibility = View.GONE
             filter.visibility = View.GONE
+            chips.visibility = View.GONE
             settingsPage()
-        } else if (chat != null || tab == 0) chats() else files(if (tab == 1) "media" else "status")
+        } else if (chat != null || tab == 0) chats() else files()
+    }
+
+    private fun buildChips(t: Theme) {
+        val line = LinearLayout(this).apply { setPadding(dp(8), dp(3), dp(8), dp(3)) }
+        kinds.forEachIndexed { i, label ->
+            val on = i == kindFilter
+            line.addView(text(label, 13f, if (on) Color.WHITE else ink, on).apply {
+                gravity = Gravity.CENTER; setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = round(if (on) t.accent else card, 18)
+                isSelected = on
+                setOnClickListener { kindFilter = i; render(); list.setSelection(0) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                width = -2; setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        val x = chips.scrollX
+        chips.removeAllViews()
+        chips.addView(line)
+        chips.post { chips.scrollTo(x, 0) }
+    }
+
+    private fun buildBulk(t: Theme) {
+        bulk.removeAllViews()
+        bulk.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
+        fun add(label: String, color: Int, action: (List<File>) -> Unit) =
+            bulk.addView(text(label, 15f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(13), 0, dp(13)); background = round(color, 24)
+                setOnClickListener { action(shown.filter { it.name in picked }) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        add("Simpan", t.accent) { files -> save(files); picked.clear(); render() }
+        add("Bagikan", t.accent) { share(it) }
+        add("Hapus", red) { files ->
+            confirm("${files.size} file") { files.forEach { Files.remove(this, it) }; picked.clear() }
+        }
+    }
+
+    private fun toggle(f: File) {
+        if (!picked.remove(f.name)) picked.add(f.name)
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
+        render()
     }
 
     private fun show(count: Int, row: (Int) -> View) {
@@ -391,9 +493,14 @@ class MainActivity : Activity() {
         if (state != null) list.onRestoreInstanceState(state)
     }
 
-    private fun item(lead: View, top: String, sub: String, deleted: Boolean, more: (() -> Unit)? = null): View {
+    private fun item(lead: View, top: String, sub: String, deleted: Boolean, selected: Boolean = false,
+                     more: (() -> Unit)? = null): View {
         val inner = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); background = round(card, 22)
+        }
+        if (selected) {
+            inner.background = round(card, 22).apply { setStroke(dp(3), theme().accent) }
+            inner.isSelected = true
         }
         inner.addView(lead, dp(52), dp(52))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
@@ -544,7 +651,9 @@ class MainActivity : Activity() {
             "• Pesan baru tercatat dari notifikasi WhatsApp.\n" +
             "• Di dalam chat atau tab Media dan Status, aktifkan filter \"Dihapus\".\n" +
             "• Ketuk ikon cari, lalu kalender untuk melompat ke tanggal tertentu.\n" +
-            "• Tekan lama pesan atau file untuk menghapusnya dari arsip.")
+            "• Tekan lama pesan untuk menghapusnya dari arsip.\n" +
+            "• Tekan lama file untuk memilih banyak sekaligus.\n" +
+            "• Di Setelan, lihat ukuran arsip dan atur hapus otomatis.")
             .setPositiveButton("Mengerti", null).show()
     }
 
@@ -629,28 +738,50 @@ class MainActivity : Activity() {
         return true
     }
 
-    private fun share(f: File) {
-        val uri = FileProvider.getUriForFile(this, "com.arsip.pesan.files", f)
-        val send = Intent(Intent.ACTION_SEND).setType(mime(f)).putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        send.clipData = android.content.ClipData.newRawUri("", uri)
+    private fun share(f: File) = share(listOf(f))
+
+    private fun share(files: List<File>) {
+        if (files.isEmpty()) return
+        if (files.size > 100) {
+            Toast.makeText(this, "Maksimal 100 file sekali bagikan", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uris = ArrayList(files.map { FileProvider.getUriForFile(this, "com.arsip.pesan.files", it) })
+        val types = files.map { mime(it) }.distinct()
+        val groups = types.map { it.substringBefore('/') }.distinct()
+        val type = types.singleOrNull() ?: groups.singleOrNull()?.let { "$it/*" } ?: "*/*"
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri("", uris[0]).apply {
+            uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) }
+        }
         startActivity(Intent.createChooser(send, "Bagikan"))
     }
 
-    private fun save(f: File) = thread {
-        val type = mime(f)
+    private fun save(f: File) = save(listOf(f))
+
+    private fun save(files: List<File>) = thread {
         val folder = "Download"
-        val ok = runCatching {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, f.name.substringAfter('_'))
-                if (type != "*/*") put(MediaStore.MediaColumns.MIME_TYPE, type)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Alethra WA Saver")
-            }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-            contentResolver.openOutputStream(uri)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
-        }.isSuccess
+        val done = files.count { f ->
+            runCatching {
+                val type = mime(f)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, f.name.substringAfter('_'))
+                    if (type != "*/*") put(MediaStore.MediaColumns.MIME_TYPE, type)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Alethra WA Saver")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+                contentResolver.openOutputStream(uri)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+            }.isSuccess
+        }
         runOnUiThread {
-            Toast.makeText(this, if (ok) "Tersimpan di $folder/Alethra WA Saver" else "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+            val message = when {
+                done == 0 -> "Gagal menyimpan"
+                done < files.size -> "$done dari ${files.size} file tersimpan di $folder/Alethra WA Saver"
+                else -> "Tersimpan di $folder/Alethra WA Saver"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -671,18 +802,38 @@ class MainActivity : Activity() {
             .minByOrNull { Math.abs(it.lastModified() - m.time) }
     }
 
-    private fun files(type: String) {
+    private fun category(f: File): Int {
+        val mime = mime(f)
+        return when {
+            mime.startsWith("image") -> 1
+            mime.startsWith("video") -> 2
+            mime.startsWith("audio") || f.extension.lowercase() in listOf("opus", "amr") -> 4
+            else -> 3
+        }
+    }
+
+    private fun visibleFiles(type: String): List<File> {
         val access = Environment.isExternalStorageManager()
         val q = search.text.toString().trim()
-        val files = Files.dir(this, type).listFiles().orEmpty()
+        return Files.list(this, type)
             .filter { it.name.substringAfter('_').contains(q, true) && (!onlyDeleted || access && Files.isGone(this, it)) }
+            .filter { type != "media" || kindFilter == 0 || category(it) == kindFilter }
             .sortedByDescending { it.lastModified() }
+    }
+
+    private fun files() {
+        val access = Environment.isExternalStorageManager()
+        val files = shown
         show(files.size) { i ->
             val f = files[i]
-            item(thumb(f), f.name.substringAfter('_'), time(f.lastModified()), access && Files.isGone(this, f)) { actions(f) }
+            val selecting = picked.isNotEmpty()
+            val selected = f.name in picked
+            val lead = if (selected) circle("✓") else thumb(f)
+            item(lead, f.name.substringAfter('_'), time(f.lastModified()), access && Files.isGone(this, f), selected,
+                if (selecting) null else ({ actions(f); Unit }))
                 .apply {
-                    setOnClickListener { open(f) }
-                    setOnLongClickListener { actions(f) }
+                    setOnClickListener { if (selecting) toggle(f) else open(f) }
+                    setOnLongClickListener { toggle(f); true }
                 }
         }
     }
@@ -800,6 +951,20 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
+        section("Penyimpanan")
+        val media = Files.list(this, "media")
+        val status = Files.list(this, "status")
+        val other = Files.list(this, "avatar").sumOf { it.length() } + getDatabasePath("chat.db").length()
+        fun usage(files: List<File>) = "${files.size} file · ${size(files.sumOf { it.length() })}"
+        entry("Media", usage(media), null)
+        entry("Status", usage(status), null)
+        entry("Pesan dan foto profil", size(other), null)
+        entry("Total arsip", size((media + status).sumOf { it.length() } + other), null)
+        section("Hapus otomatis media lama")
+        val days = getSharedPreferences("cfg", 0).getInt("umur", 0)
+        columns(ages.map { if (it == 0) "Mati" else "$it hari" }, ages.indexOf(days)) { i -> setAge(ages[i]) }
+        views.add(text("Berlaku untuk media dan status. Media yang sudah dihapus dari WhatsApp tetap disimpan.", 12f, muted)
+            .apply { setPadding(dp(24), dp(4), dp(24), 0) })
         section("Tema warna")
         entry("Tema aplikasi", "${theme().name}  ▾") { themeSheet() }
         section("Gaya tampilan")
@@ -813,6 +978,28 @@ class MainActivity : Activity() {
             if (i == 1) Updater(this).check(true)
         }
         show(views.size) { views[it] }
+    }
+
+    private fun size(bytes: Long) = android.text.format.Formatter.formatShortFileSize(this, bytes)
+
+    private fun setAge(days: Int) {
+        fun apply() {
+            getSharedPreferences("cfg", 0).edit().putInt("umur", days).apply()
+            render()
+            thread { runCatching { Files.backup(this) }; runOnUiThread { render() } }
+        }
+        if (days == 0) return apply()
+        // Tanpa izin file, tidak bisa diperiksa mana yang masih ada di WhatsApp.
+        if (!Environment.isExternalStorageManager()) {
+            Toast.makeText(this, "Aktifkan izin file terlebih dahulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val old = Files.old(this, days)
+        AlertDialog.Builder(this).setTitle("Hapus otomatis setelah $days hari?")
+            .setMessage("${old.size} file (${size(old.sumOf { it.length() })}) akan langsung dihapus dari Alethra: WA Saver, " +
+                "lalu file lain menyusul saat umurnya lewat. Tidak bisa dibatalkan.")
+            .setPositiveButton("Aktifkan") { _, _ -> apply() }
+            .setNegativeButton("Batal", null).show()
     }
 
     private fun open(f: File) {
