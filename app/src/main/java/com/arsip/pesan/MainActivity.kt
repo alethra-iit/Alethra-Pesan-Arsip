@@ -262,7 +262,7 @@ class MainActivity : Activity() {
     }
 
     // Tidak ditampilkan jika chat lain menerima jenis media yang sama pada waktu berdekatan.
-    private fun match(m: Msg, all: List<Msg>, media: Array<File>): File? {
+    private fun match(m: Msg, all: List<Msg>, media: Array<out File>): File? {
         val k = kind(m.body) ?: return null
         val window = 60_000L
         if (all.any { it.chat != m.chat && kind(it.body) == k && Math.abs(it.time - m.time) < window }) return null
