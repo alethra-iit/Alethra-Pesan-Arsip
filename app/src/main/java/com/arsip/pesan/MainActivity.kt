@@ -5,7 +5,10 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.ThumbnailUtils
@@ -668,12 +671,31 @@ class MainActivity : Activity() {
 
     private fun thumb(f: File): View {
         val mime = mime(f)
-        if (!mime.startsWith("image") && !mime.startsWith("video")) return circle(if (mime.startsWith("audio")) "♪" else "▤")
+        val pdf = mime == "application/pdf"
+        if (!pdf && !mime.startsWith("image") && !mime.startsWith("video")) {
+            // Tanpa preview: logo dengan warna latar sesuai jenis file.
+            val ext = f.extension.lowercase()
+            val (logo, color) = when {
+                ext == "opus" || ext == "amr" -> R.drawable.ic_jenis_suara to "#C0396B"
+                mime.startsWith("audio") -> R.drawable.ic_jenis_audio to "#7B4FC9"
+                ext in listOf("doc", "docx", "odt", "rtf", "txt") -> R.drawable.ic_jenis_teks to "#2F6FD0"
+                ext in listOf("xls", "xlsx", "ods", "csv") -> R.drawable.ic_jenis_tabel to "#1E7F4F"
+                ext in listOf("ppt", "pptx", "odp") -> R.drawable.ic_jenis_slide to "#D9662B"
+                ext in listOf("zip", "rar", "7z") -> R.drawable.ic_jenis_zip to "#B7820F"
+                ext == "apk" -> R.drawable.ic_jenis_apk to "#00838F"
+                else -> R.drawable.ic_jenis_lain to "#607078"
+            }
+            return ImageView(this).apply {
+                setImageResource(logo); scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(12), dp(12), dp(12), dp(12)); background = round(Color.parseColor(color), 14)
+            }
+        }
         val v = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = round(muted, 8); clipToOutline = true }
         thread {
             runCatching {
                 val size = Size(dp(96), dp(96))
-                val bmp = if (mime.startsWith("image")) ThumbnailUtils.createImageThumbnail(f, size, null)
+                val bmp = if (pdf) firstPage(f)
+                    else if (mime.startsWith("image")) ThumbnailUtils.createImageThumbnail(f, size, null)
                     else ThumbnailUtils.createVideoThumbnail(f, size, null)
                 runOnUiThread { v.setImageBitmap(bmp) }
             }
@@ -681,7 +703,22 @@ class MainActivity : Activity() {
         return v
     }
 
-    private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
+    private fun firstPage(f: File): Bitmap =
+        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { pdf ->
+                pdf.openPage(0).use { page ->
+                    val width = dp(200)
+                    val height = (width.toLong() * page.height / page.width).toInt().coerceIn(1, width * 2)
+                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                        it.eraseColor(Color.WHITE)
+                        page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+        }
+
+    private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase())
+        ?: if (f.extension.equals("opus", true)) "audio/ogg" else "*/*"
 
     private fun settings() {
         closeSearch()
