@@ -1,11 +1,14 @@
 package com.arsip.pesan
 
 import android.app.Notification
+import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.io.File
 
 class Listener : NotificationListenerService() {
     private var thread: HandlerThread? = null
@@ -28,7 +31,8 @@ class Listener : NotificationListenerService() {
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val x = n.extras
         val chat = (x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
-            ?: x.getCharSequence(Notification.EXTRA_TITLE))?.toString() ?.replace(Regex(" \\(\\d+ (pesan|messages?)( baru| new)?\\).*$"), "") ?: return
+            ?: x.getCharSequence(Notification.EXTRA_TITLE))?.toString()
+            ?.replace(Regex(" \\(\\d+ (pesan|messages?)( baru| new)?\\).*$"), "") ?: return
         val db = Db(this)
         @Suppress("DEPRECATION")
         val list = x.getParcelableArray(Notification.EXTRA_MESSAGES)
@@ -37,5 +41,21 @@ class Listener : NotificationListenerService() {
             db.save(chat, it.getCharSequence("sender")?.toString() ?: chat, body, it.getLong("time"))
         } else x.getCharSequence(Notification.EXTRA_TEXT)?.let { db.save(chat, chat, it.toString(), n.`when`) }
         db.close()
+        saveAvatar(chat, n.getLargeIcon() ?: n.smallIcon)
+    }
+
+    // Foto profil kadang hanya muncul di notifikasi baru, bukan untuk semua kontak.
+    private fun saveAvatar(chat: String, icon: Icon?) {
+        if (icon == null) return
+        runCatching {
+            val d = icon.loadDrawable(this) ?: return
+            if (d.intrinsicWidth < 2) return
+            val bmp = Bitmap.createBitmap(d.intrinsicWidth, d.intrinsicHeight, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            d.setBounds(0, 0, c.width, c.height)
+            d.draw(c)
+            val out = File(Files.dir(this, "avatar"), "${chat.hashCode()}.png")
+            out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 }

@@ -161,6 +161,16 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER; background = round(green, 26)
     }
 
+    private fun avatar(chat: String): View {
+        val file = File(Files.dir(this, "avatar"), "${chat.hashCode()}.png")
+        if (!file.exists()) return circle(chat.take(1).uppercase())
+        return ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = round(green, 26); clipToOutline = true
+            setImageURI(Uri.fromFile(file))
+        }
+    }
+
     private fun time(t: Long) = DateUtils.getRelativeTimeSpanString(t).toString()
 
     private fun confirm(what: String, action: () -> Unit): Boolean {
@@ -183,7 +193,7 @@ class MainActivity : Activity() {
             show(groups.size) { i ->
                 val g = groups[i]
                 val m = g[0]
-                item(circle(m.chat.take(1).uppercase()), m.chat, "${m.body}\n${time(m.time)}", g.any { it.deleted })
+                item(avatar(m.chat), m.chat, "${m.body}\n${time(m.time)}", g.any { it.deleted })
                     .apply {
                         setOnClickListener { chat = m.chat; render(); list.setSelection(list.count - 1) }
                         setOnLongClickListener { confirm("semua pesan ${m.chat}") { Db(context).use { it.hide(m.chat) } } }
