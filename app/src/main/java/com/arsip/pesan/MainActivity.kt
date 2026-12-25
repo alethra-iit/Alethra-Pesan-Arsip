@@ -44,7 +44,7 @@ private class Theme(val name: String, val page: Int?, val incoming: Int, val acc
 private fun hex(s: String) = Color.parseColor(s)
 
 private val themes = listOf(
-    Theme("Default", null, hex("#FFFFFF"), hex("#00595A")),
+    Theme("Default", null, hex("#FFFFFF"), hex("#00873C")),
     Theme("Teal", hex("#E2F4F1"), hex("#BCE3DF"), hex("#00595A")),
     Theme("Biru", hex("#E3F0FC"), hex("#BBD7F5"), hex("#1565C0")),
     Theme("Ungu", hex("#EDE6F9"), hex("#D3C2F2"), hex("#5E35B1")),
@@ -53,12 +53,9 @@ private val themes = listOf(
     Theme("Amber", hex("#FCF2DD"), hex("#F3DCA2"), hex("#A85D00")),
     Theme("Indigo", hex("#E6E9FB"), hex("#C1C9F4"), hex("#283593")))
 
-// Warna hijau untuk header semua halaman.
-private val green = hex("#00873C")
-private val home = Theme("Utama", null, hex("#FFFFFF"), green)
-
 class MainActivity : Activity() {
     private var scale = 1f
+    private var style = 0 // 0 Bulat, 1 Kotak, 2 Garis, 3 Datar
     private var dark = false
     private val ui by lazy { getSharedPreferences("ui", 0) }
     private val red = Color.parseColor("#D93F3F")
@@ -93,9 +90,27 @@ class MainActivity : Activity() {
         text = s; textSize = size * scale; setTextColor(color)
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    private fun round(color: Int, r: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
+    private fun radius(r: Int) = dp(when (style) { 1 -> minOf(r, 4); 2 -> minOf(r, 10); 3 -> 0; else -> r }).toFloat()
 
-    private fun theme(name: String? = chat) = if (name == null) home else themes[ui.getInt("tema:$name", 0)]
+    private fun round(color: Int, r: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius(r)
+        if (style == 2 && color == card) setStroke(dp(1), muted)
+    }
+
+    // Foto profil selalu bulat, apa pun gayanya.
+    private fun oval(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+
+    private fun rowGap() = if (style == 3) 1 else dp(3)
+
+    // Gaya Datar memenuhi lebar layar tanpa jarak samping.
+    private fun gap(v: Int) = if (style == 3) 0 else dp(v)
+
+    // Obrolan tanpa tema sendiri mengikuti tema aplikasi.
+    private fun theme(name: String? = if (inSettings) null else chat): Theme {
+        val global = ui.getInt("tema", 0)
+        return themes[if (name == null) global else ui.getInt("tema:$name", global)]
+    }
 
     private fun icon(res: Int, label: String, size: Int = 46, action: () -> Unit) = ImageView(this).apply {
         setImageResource(res); setColorFilter(ink); contentDescription = label
@@ -108,6 +123,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         actionBar?.hide()
         scale = floatArrayOf(0.85f, 1f, 1.2f, 1.4f)[ui.getInt("huruf", 1)]
+        style = ui.getInt("gaya", 0)
         dark = when (ui.getInt("mode", 0)) {
             1 -> false
             2 -> true
@@ -208,7 +224,7 @@ class MainActivity : Activity() {
         openFrom(i)
     }
 
-    private fun margins() = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) }
+    private fun margins() = LinearLayout.LayoutParams(-1, -2).apply { setMargins(gap(8), dp(4), gap(8), dp(4)) }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
@@ -286,7 +302,7 @@ class MainActivity : Activity() {
 
     private fun header() {
         buildHeader()
-        head.setBackgroundColor(green)
+        head.setBackgroundColor(theme().accent)
         for (i in 0 until head.childCount) when (val v = head.getChildAt(i)) {
             // Hanya ikon yang diwarnai, foto profil dibiarkan asli.
             is ImageView -> if (v.scaleType == ImageView.ScaleType.CENTER) v.setColorFilter(Color.WHITE)
@@ -327,7 +343,7 @@ class MainActivity : Activity() {
         val t = theme()
         val page = if (dark) bg else t.page ?: bg
         root.setBackgroundColor(page)
-        window.statusBarColor = green
+        window.statusBarColor = t.accent
         window.navigationBarColor = page
         window.decorView.systemUiVisibility = if (dark) 0
             else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -387,11 +403,11 @@ class MainActivity : Activity() {
         inner.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         // Tidak bisa difokus agar ketukan pada baris tetap membuka file.
         if (more != null) inner.addView(icon(R.drawable.ic_more, "Opsi file", 40, more).apply { isFocusable = false })
-        return FrameLayout(this).apply { setPadding(dp(8), dp(3), dp(8), dp(3)); addView(inner) }
+        return FrameLayout(this).apply { setPadding(gap(8), rowGap(), gap(8), rowGap()); addView(inner) }
     }
 
     private fun circle(s: String) = text(s, 18f, Color.WHITE, true).apply {
-        gravity = Gravity.CENTER; background = round(theme().accent, 26)
+        gravity = Gravity.CENTER; background = oval(theme().accent)
     }
 
     private fun avatar(chat: String): View {
@@ -399,7 +415,7 @@ class MainActivity : Activity() {
         if (!file.exists()) return circle(chat.take(1).uppercase())
         return ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = round(muted, 26); clipToOutline = true
+            background = oval(muted); clipToOutline = true
             setImageURI(Uri.fromFile(file))
         }
     }
@@ -470,13 +486,14 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(7), dp(12), dp(5))
             // Sudut lancip di sisi pengirim, seperti gelembung chat.
-            val r = dp(14).toFloat()
-            val tip = dp(2).toFloat()
+            val r = radius(14)
+            val tip = minOf(r, dp(2).toFloat())
             val left = if (mine) r else tip
             val right = if (mine) tip else r
             background = GradientDrawable().apply {
                 setColor(fill)
                 cornerRadii = floatArrayOf(left, left, right, right, r, r, r, r)
+                if (style == 2 && !mine) setStroke(dp(1), muted)
             }
             if (current >= 0 && matches.getOrNull(current) == i) (background as GradientDrawable).setStroke(dp(3), hex("#F2A900"))
         }
@@ -536,7 +553,7 @@ class MainActivity : Activity() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(24))
-            val r = dp(28).toFloat()
+            val r = radius(28)
             background = GradientDrawable().apply { setColor(bg); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
         }
         box.addView(View(this).apply { background = round(muted, 2) },
@@ -564,9 +581,10 @@ class MainActivity : Activity() {
     }
 
     private fun themeSheet() {
-        val name = chat ?: return
+        val name = if (inSettings) null else chat
         val selected = themes.indexOf(theme())
-        sheet("Tema Obrolan", "Pilih tema untuk obrolan ini") { box, dialog ->
+        sheet(if (name != null) "Tema Obrolan" else "Tema Aplikasi",
+            if (name != null) "Pilih tema untuk obrolan ini" else "Untuk header, tab, dan obrolan tanpa tema sendiri") { box, dialog ->
             themes.chunked(4).forEachIndexed { r, group ->
                 val line = LinearLayout(this)
                 group.forEachIndexed { c, t ->
@@ -586,7 +604,7 @@ class MainActivity : Activity() {
                         addView(tile, dp(68), dp(68))
                         addView(text(if (i == selected) "✓ ${t.name}" else t.name, 12f, ink, i == selected))
                         setOnClickListener {
-                            ui.edit().putInt("tema:$name", i).apply()
+                            ui.edit().putInt(if (name == null) "tema" else "tema:$name", i).apply()
                             dialog.dismiss()
                             render()
                         }
@@ -747,7 +765,7 @@ class MainActivity : Activity() {
             inner.addView(text(label, 16f, ink), LinearLayout.LayoutParams(0, -2, 1f))
             if (value != null) inner.addView(text(value, 14f, muted))
             views.add(FrameLayout(this).apply {
-                setPadding(dp(8), dp(3), dp(8), dp(3)); addView(inner)
+                setPadding(gap(8), rowGap(), gap(8), rowGap()); addView(inner)
                 if (action != null) setOnClickListener { action() }
             })
         }
@@ -758,7 +776,7 @@ class MainActivity : Activity() {
                 val on = i == selected
                 line.addView(text(label, 13f, if (on) Color.WHITE else ink, on).apply {
                     gravity = Gravity.CENTER; minHeight = dp(56); setPadding(dp(4), dp(10), dp(4), dp(10))
-                    background = round(if (on) green else card, 18)
+                    background = round(if (on) theme().accent else card, 18)
                     isSelected = on
                     setOnClickListener { pick(i) }
                 }, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
@@ -782,6 +800,10 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
+        section("Tema warna")
+        entry("Tema aplikasi", "${theme().name}  ▾") { themeSheet() }
+        section("Gaya tampilan")
+        choice("gaya", 0, listOf("Bulat", "Kotak", "Garis", "Datar"))
         section("Ukuran huruf")
         choice("huruf", 1, listOf("Kecil", "Sedang", "Besar", "Sangat besar"))
         section("Mode terang/gelap")
