@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var chat: String? = null
     private var searching = false
     private var inSettings = false
+    private var inGuide = false
     private var onlyDeleted = false
     private var matches = listOf<Int>()
     private var current = -1
@@ -114,7 +115,7 @@ class MainActivity : Activity() {
     private fun gap(v: Int) = if (style == 3) 0 else dp(v)
 
     // Obrolan tanpa tema sendiri mengikuti tema aplikasi.
-    private fun theme(name: String? = if (inSettings) null else chat): Theme {
+    private fun theme(name: String? = if (inSettings || inGuide) null else chat): Theme {
         val global = ui.getInt("tema", 0)
         return themes[if (name == null) global else ui.getInt("tema:$name", global)]
     }
@@ -146,6 +147,8 @@ class MainActivity : Activity() {
 
         kindFilter = b?.getInt("jenis") ?: 0
         b?.getStringArrayList("pilih")?.let { picked.addAll(it) }
+
+        inGuide = b?.getBoolean("panduan") ?: false
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(10), dp(8), dp(10)) }
@@ -222,12 +225,13 @@ class MainActivity : Activity() {
     }
 
     private fun openFrom(i: Intent) {
-        i.getStringExtra("chat")?.let { picked.clear(); inSettings = false; openChat(it) }
+        i.getStringExtra("chat")?.let { picked.clear(); inSettings = false; inGuide = false; openChat(it) }
         val target = i.getIntExtra("tab", -1)
         if (target >= 0) {
             closeSearch()
             switch.isChecked = false
             inSettings = false
+            inGuide = false
             chat = null
             tab = target
             kindFilter = 0
@@ -248,13 +252,14 @@ class MainActivity : Activity() {
         out.putString("chat", chat)
         out.putInt("tab", tab)
         out.putBoolean("setelan", inSettings)
+        out.putBoolean("panduan", inGuide)
         out.putInt("jenis", kindFilter)
         out.putStringArrayList("pilih", ArrayList(picked))
     }
 
     // Perubahan beruntun digabung agar layar tidak digambar berkali-kali.
     private val refresh = Runnable {
-        if (inSettings) return@Runnable
+        if (inSettings || inGuide) return@Runnable
         val atBottom = chat != null && list.lastVisiblePosition >= list.count - 1
         render()
         // Tetap di pesan terbaru hanya jika pengguna memang sedang di bawah.
@@ -281,6 +286,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             picked.isNotEmpty() -> { picked.clear(); render() }
+            inGuide -> closeGuide()
             inSettings -> closeSettings()
             searching -> closeSearch()
             chat != null -> closeChat()
@@ -351,6 +357,11 @@ class MainActivity : Activity() {
 
     private fun buildHeader() {
         head.removeAllViews()
+        if (inGuide) {
+            head.addView(icon(R.drawable.ic_back, "Kembali") { closeGuide() })
+            head.addView(text("Panduan", 22f, ink, true).apply { setPadding(dp(10), 0, 0, 0) })
+            return
+        }
         if (picked.isNotEmpty()) {
             head.addView(icon(R.drawable.ic_back, "Batal memilih") { picked.clear(); render() })
             head.addView(text("${picked.size} dipilih", 20f, ink, true).apply { setPadding(dp(10), 0, 0, 0) },
@@ -400,7 +411,7 @@ class MainActivity : Activity() {
             intArrayOf(t.accent, muted))
         switch.trackTintList = switch.thumbTintList
 
-        val fileTab = !inSettings && chat == null && tab != 0
+        val fileTab = !inSettings && !inGuide && chat == null && tab != 0
         if (!fileTab) picked.clear()
         // File yang sudah terhapus atau tersaring tidak boleh ikut terpilih.
         shown = if (fileTab) visibleFiles(if (tab == 1) "media" else "status") else emptyList()
@@ -431,13 +442,13 @@ class MainActivity : Activity() {
         if (picked.isNotEmpty()) { tabs.visibility = View.GONE; filter.visibility = View.GONE; chips.visibility = View.GONE }
         empty.text = if (fileTab && (kindFilter != 0 && tab == 1 || onlyDeleted || search.text.isNotBlank()))
             "Tidak ada file yang cocok." else "Belum ada data.\nPesan dan file baru akan muncul di sini."
-        list.isStackFromBottom = chat != null && !inSettings
-        if (inSettings) {
+        list.isStackFromBottom = chat != null && !inSettings && !inGuide
+        if (inSettings || inGuide) {
             banner.visibility = View.GONE
             tabs.visibility = View.GONE
             filter.visibility = View.GONE
             chips.visibility = View.GONE
-            settingsPage()
+            if (inGuide) guidePage() else settingsPage()
         } else if (chat != null || tab == 0) chats() else files()
     }
 
@@ -637,7 +648,7 @@ class MainActivity : Activity() {
         fun add(label: String, action: () -> Unit) = box.addView(text(label, 16f, ink).apply {
             setPadding(dp(20), dp(13), dp(20), dp(13)); setOnClickListener { popup.dismiss(); action() }
         }, -1, -2)
-        add("Panduan") { guide() }
+        add("Panduan") { openGuide() }
         val name = chat
         if (name != null) add("Bersihkan riwayat chat") {
             confirm("semua pesan $name") { Db(this).use { it.hide(name) }; closeChat() }
@@ -645,16 +656,84 @@ class MainActivity : Activity() {
         popup.showAsDropDown(anchor, 0, 0, Gravity.END)
     }
 
-    private fun guide() {
-        AlertDialog.Builder(this).setTitle("Panduan").setMessage(
-            "• Beri izin notifikasi dan izin file lewat Setelan.\n" +
-            "• Pesan baru tercatat dari notifikasi WhatsApp.\n" +
-            "• Di dalam chat atau tab Media dan Status, aktifkan filter \"Dihapus\".\n" +
-            "• Ketuk ikon cari, lalu kalender untuk melompat ke tanggal tertentu.\n" +
-            "• Tekan lama pesan untuk menghapusnya dari arsip.\n" +
-            "• Tekan lama file untuk memilih banyak sekaligus.\n" +
-            "• Di Setelan, lihat ukuran arsip dan atur hapus otomatis.")
-            .setPositiveButton("Mengerti", null).show()
+    private fun openGuide() {
+        closeSearch()
+        switch.isChecked = false
+        inGuide = true
+        render()
+        list.post { list.setSelection(0) }
+    }
+
+    private fun closeGuide() {
+        inGuide = false
+        render()
+        if (chat != null) list.post { list.setSelection(list.count - 1) }
+    }
+
+    // Gambar tampilan digambar dari komponen aplikasi sendiri, jadi ikut tema dan mode gelap.
+    private fun guidePage() {
+        val accent = theme().accent
+
+        fun row(vararg views: View) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            views.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }) }
+        }
+        fun pill(label: String, on: Boolean = false, color: Int = accent) =
+            text(label, 12f, if (on) Color.WHITE else ink, true).apply {
+                gravity = Gravity.CENTER; maxLines = 1; setPadding(dp(2), dp(8), dp(2), dp(8))
+                background = round(if (on) color else card, 18)
+            }
+        fun top(title: String) = text(title, 15f, Color.WHITE, true).apply {
+            setPadding(dp(14), dp(11), dp(14), dp(11)); background = round(accent, 14)
+        }
+        fun file(logo: String, name: String, sub: String, deleted: Boolean = false, selected: Boolean = false) =
+            item(circle(if (selected) "✓" else logo), name, sub, deleted, selected)
+
+        fun topic(title: String, picture: List<View>, steps: String): View {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = round(card, 22)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            box.addView(text(title, 17f, ink, true))
+            // Bingkai seperti layar HP.
+            val screen = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(8), dp(6), dp(8))
+                background = round(bg, 18).apply { setStroke(dp(2), muted) }
+                contentDescription = "Gambar tampilan: $title"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            picture.forEach { screen.addView(it, -1, -2) }
+            box.addView(screen, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(10), 0, dp(12)) })
+            box.addView(text(steps, 14f, ink).apply { setLineSpacing(0f, 1.2f) })
+            return FrameLayout(this).apply { setPadding(gap(8), dp(5), gap(8), dp(5)); addView(box) }
+        }
+
+        val views = listOf(
+            topic("1. Beri izin", listOf(top("Setelan"),
+                row(pill("Izin notifikasi: Aktif")), row(pill("Izin file: Aktif")), row(pill("Pemberitahuan: Aktif"))),
+                "Buka menu ⋮ lalu Setelan. Ketuk tiap izin sampai tertulis Aktif. Pesan baru dicatat dari notifikasi WhatsApp."),
+            topic("2. Lihat pesan yang dihapus", listOf(top("Budi (contoh)"),
+                row(pill("Pesan yang Dihapus  ●", true)),
+                file("B", "Budi", "Besok jadi ya?  ⊘", deleted = true)),
+                "Buka obrolan, lalu aktifkan filter Dihapus. Filter yang sama ada di tab Media dan Status. Tekan lama pesan untuk menghapusnya dari arsip."),
+            topic("3. Cari pesan", listOf(top("←  Mencari…     📅  ▲  ▼"),
+                file("A", "Ani (contoh)", "Alamatnya sudah saya kirim")),
+                "Ketuk ikon cari. Di dalam obrolan, gunakan panah untuk berpindah hasil dan kalender untuk melompat ke tanggal."),
+            topic("4. Filter jenis file", listOf(
+                row(pill("Chat"), pill("Media", true), pill("Status")),
+                row(pill("Semua"), pill("Foto", true), pill("Video"), pill("Audio")),
+                file("▣", "foto-contoh.jpg", "1 jam yang lalu")),
+                "Di tab Media, pilih Semua, Foto, Video, Dokumen, atau Audio. Ketuk file untuk membukanya, atau ⋮ untuk menyimpan, membagikan, dan menghapus."),
+            topic("5. Pilih banyak file", listOf(top("←  2 dipilih        Pilih semua"),
+                file("▣", "foto-contoh.jpg", "1 jam yang lalu", selected = true),
+                file("▶", "video-contoh.mp4", "Kemarin", selected = true),
+                row(pill("Simpan", true), pill("Bagikan", true), pill("Hapus", true, red))),
+                "Di tab Media atau Status, tekan lama satu file, lalu ketuk file lainnya. Pilih Simpan, Bagikan (maksimal 100 file), atau Hapus."),
+            topic("6. Kelola penyimpanan", listOf(top("Setelan"),
+                row(pill("Total arsip: 250 MB")),
+                row(pill("Mati", true), pill("30 hari"), pill("90 hari"), pill("180 hari"))),
+                "Di Setelan, lihat ukuran arsip dan atur hapus otomatis. Media yang sudah dihapus dari WhatsApp tetap disimpan. Status dibersihkan menurut umur."))
+        show(views.size) { views[it] }
     }
 
     private fun sheet(title: String, sub: String?, fill: (LinearLayout, Dialog) -> Unit) {
