@@ -48,7 +48,7 @@ private val themes = listOf(
     Theme("Amber", hex("#FCF2DD"), hex("#F3DCA2"), hex("#A85D00")),
     Theme("Indigo", hex("#E6E9FB"), hex("#C1C9F4"), hex("#283593")))
 
-// Warna hijau untuk halaman utama dan setelan.
+// Warna hijau untuk header semua halaman.
 private val green = hex("#00873C")
 private val home = Theme("Utama", null, hex("#FFFFFF"), green)
 
@@ -258,9 +258,10 @@ class MainActivity : Activity() {
 
     private fun header() {
         buildHeader()
-        head.setBackgroundColor(if (chat == null) green else 0)
-        if (chat == null) for (i in 0 until head.childCount) when (val v = head.getChildAt(i)) {
-            is ImageView -> v.setColorFilter(Color.WHITE)
+        head.setBackgroundColor(green)
+        for (i in 0 until head.childCount) when (val v = head.getChildAt(i)) {
+            // Hanya ikon yang diwarnai, foto profil dibiarkan asli.
+            is ImageView -> if (v.scaleType == ImageView.ScaleType.CENTER) v.setColorFilter(Color.WHITE)
             is TextView -> v.setTextColor(Color.WHITE)
         }
     }
@@ -298,11 +299,10 @@ class MainActivity : Activity() {
         val t = theme()
         val page = if (dark) bg else t.page ?: bg
         root.setBackgroundColor(page)
-        window.statusBarColor = if (chat == null) green else page
+        window.statusBarColor = green
         window.navigationBarColor = page
         window.decorView.systemUiVisibility = if (dark) 0
-            else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR or
-                (if (chat == null) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+            else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         switch.thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(t.accent, muted))
         switch.trackTintList = switch.thumbTintList
@@ -347,7 +347,7 @@ class MainActivity : Activity() {
         if (state != null) list.onRestoreInstanceState(state)
     }
 
-    private fun item(lead: View, top: String, sub: String, deleted: Boolean): View {
+    private fun item(lead: View, top: String, sub: String, deleted: Boolean, more: (() -> Unit)? = null): View {
         val inner = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)); background = round(card, 22)
         }
@@ -357,6 +357,8 @@ class MainActivity : Activity() {
         col.addView(text(sub, 14f, muted).apply { maxLines = 2 })
         if (deleted) col.addView(text("⊘ Dihapus", 12f, red, true))
         inner.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        // Tidak bisa difokus agar ketukan pada baris tetap membuka file.
+        if (more != null) inner.addView(icon(R.drawable.ic_more, "Opsi file", 40, more).apply { isFocusable = false })
         return FrameLayout(this).apply { setPadding(dp(8), dp(3), dp(8), dp(3)); addView(inner) }
     }
 
@@ -438,24 +440,32 @@ class MainActivity : Activity() {
         val fore = if (mine) Color.WHITE else ink
         val faint = if (mine) Color.parseColor("#CCFFFFFF") else muted
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(8))
-            background = round(fill, 26)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(7), dp(12), dp(5))
+            // Sudut lancip di sisi pengirim, seperti gelembung chat.
+            val r = dp(14).toFloat()
+            val tip = dp(2).toFloat()
+            val left = if (mine) r else tip
+            val right = if (mine) tip else r
+            background = GradientDrawable().apply {
+                setColor(fill)
+                cornerRadii = floatArrayOf(left, left, right, right, r, r, r, r)
+            }
             if (current >= 0 && matches.getOrNull(current) == i) (background as GradientDrawable).setStroke(dp(3), hex("#F2A900"))
         }
-        if (!mine && m.sender != m.chat) box.addView(text(m.sender, 13f, t.accent.takeUnless { dark } ?: muted, true))
+        if (!mine && m.sender != m.chat) box.addView(text(m.sender, 13f, t.accent.takeUnless { dark } ?: muted, true), -2, -2)
         box.addView(text(if (m.deleted) "${m.body}  ⊘" else m.body, 17f, fore).apply {
             maxWidth = resources.displayMetrics.widthPixels - dp(108)
-        })
+        }, -2, -2) // Lebar mengikuti isi pesan, bukan lebar jam.
         match(m, all, media)?.let { f ->
             val v = thumb(f)
             v.setOnClickListener { open(f) }
             v.setOnLongClickListener { actions(f) }
             box.addView(v, dp(200), dp(160))
-            box.addView(text("Ketuk untuk membuka (dicocokkan dari waktu)", 11f, faint))
+            box.addView(text("Ketuk untuk membuka (dicocokkan dari waktu)", 11f, faint), -2, -2)
         }
         box.addView(text((if (m.deleted) "Dihapus · " else "") + clock(m.time), 11f,
             if (m.deleted && !mine) red else faint), LinearLayout.LayoutParams(-2, -2).apply {
-            gravity = if (mine) Gravity.END else Gravity.START
+            gravity = Gravity.END
         })
         box.setOnLongClickListener { confirm("pesan ini") { Db(this).use { it.hide(m) } } }
 
@@ -623,7 +633,7 @@ class MainActivity : Activity() {
             .sortedByDescending { it.lastModified() }
         show(files.size) { i ->
             val f = files[i]
-            item(thumb(f), f.name.substringAfter('_'), time(f.lastModified()), access && Files.isGone(this, f))
+            item(thumb(f), f.name.substringAfter('_'), time(f.lastModified()), access && Files.isGone(this, f)) { actions(f) }
                 .apply {
                     setOnClickListener { open(f) }
                     setOnLongClickListener { actions(f) }
@@ -679,11 +689,23 @@ class MainActivity : Activity() {
                 if (action != null) setOnClickListener { action() }
             })
         }
-        fun choice(key: String, default: Int, labels: List<String>) = labels.forEachIndexed { i, label ->
-            entry(label, if (ui.getInt(key, default) == i) "✓" else null) {
-                ui.edit().putInt(key, i).apply()
-                recreate()
+        // Satu baris dengan kolom sama lebar; kolom terpilih diberi warna hijau.
+        fun columns(labels: List<String>, selected: Int, pick: (Int) -> Unit) {
+            val line = LinearLayout(this).apply { setPadding(dp(8), dp(3), dp(8), dp(3)) }
+            labels.forEachIndexed { i, label ->
+                val on = i == selected
+                line.addView(text(label, 13f, if (on) Color.WHITE else ink, on).apply {
+                    gravity = Gravity.CENTER; minHeight = dp(56); setPadding(dp(4), dp(10), dp(4), dp(10))
+                    background = round(if (on) green else card, 18)
+                    isSelected = on
+                    setOnClickListener { pick(i) }
+                }, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
             }
+            views.add(line)
+        }
+        fun choice(key: String, default: Int, labels: List<String>) = columns(labels, ui.getInt(key, default)) { i ->
+            ui.edit().putInt(key, i).apply()
+            recreate()
         }
         fun mark(on: Boolean) = if (on) "Aktif" else "Belum aktif"
 
@@ -699,8 +721,9 @@ class MainActivity : Activity() {
         section("Mode terang/gelap")
         choice("mode", 0, listOf("Ikuti HP", "Terang", "Gelap"))
         section("Tentang")
-        entry("Versi", BuildConfig.VERSION_NAME, null)
-        entry("Periksa pembaruan", null) { Updater(this).check(true) }
+        columns(listOf("Versi ${BuildConfig.VERSION_NAME}", "Periksa pembaruan"), -1) { i ->
+            if (i == 1) Updater(this).check(true)
+        }
         show(views.size) { views[it] }
     }
 
