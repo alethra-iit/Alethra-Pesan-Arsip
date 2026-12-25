@@ -16,6 +16,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle assembleRelease
-      - run: gh release create "v$GITHUB_RUN_NUMBER" app/build/outputs/apk/release/app-release.apk --title "1.$GITHUB_RUN_NUMBER" --notes "Pembaruan"
+      - run: mv app/build/outputs/apk/release/app-release.apk "PesanArsip_V1.$GITHUB_RUN_NUMBER.apk"
+      - run: gh release create "v$GITHUB_RUN_NUMBER" "PesanArsip_V1.$GITHUB_RUN_NUMBER.apk" --title "1.$GITHUB_RUN_NUMBER" --notes "Pembaruan"
         env:
           GH_TOKEN: ${{ github.token }}
